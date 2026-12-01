@@ -1,5 +1,5 @@
 diff --git a/Makefile b/Makefile
-index a360b59..39bb31b 100644
+index a360b59..01f08e2 100644
 --- a/Makefile
 +++ b/Makefile
 @@ -20,7 +20,11 @@ OPT = -Os
@@ -10,7 +10,7 @@ index a360b59..39bb31b 100644
 +# badgemagic-toolkit: builds are named after the toolkit release. The name has
 +# to start with the upstream tag, because the USB serial-number string takes
 +# the first characters of VERSION up to the tag's length.
-+TOOLKIT_VERSION = 1.7.0
++TOOLKIT_VERSION = 1.7.1
 +VERSION = $(VERSION_ABBR)-toolkit-$(TOOLKIT_VERSION)
  VERSION_ABBR = $(shell git describe --abbrev=0 --tags 2>/dev/null || echo "unknown")
  ifeq ($(VERSION_ABBR),unknown)
@@ -918,6 +918,132 @@ index c3f5030..55d9992 100644
  	return (next == bm) ? NULL : next;
  }
  
+diff --git a/src/button.c b/src/button.c
+index 70f310e..ba5e488 100644
+--- a/src/button.c
++++ b/src/button.c
+@@ -6,6 +6,7 @@
+ #define DEBOUNCE_LOW_THRES  (55)  // 0-255
+ #define LONGPRESS_THRES     (25)  // Hz
+ #define BUTTON_SCAN_FREQ    (50)  // Hz
++#define COMBO_THRES         (50)  // ticks both keys held, 1 s
+ 
+ static volatile void (*onePressHandler[KEY_INDEX])(void) = { NULL };
+ static volatile void (*longPressHandler[KEY_INDEX])(void) = { NULL };
+@@ -13,6 +14,13 @@ static volatile void (*longPressHandler[KEY_INDEX])(void) = { NULL };
+ static volatile bool onePressPending[KEY_INDEX] = { false };
+ static volatile bool longPressPending[KEY_INDEX] = { false };
+ 
++/* KEY1 + KEY2 held together. While both are down, each key is blocked from
++ * its own short and long press until that key is released, so the combo
++ * never also changes the slot, the brightness or opens the menu. */
++static void (*comboHandler)(void) = NULL;
++static volatile bool comboPending = false;
++static volatile bool blocked[KEY_INDEX] = { false };
++
+ static tmosTaskID button_task_id = INVALID_TASK_ID;
+ #define BTN_PRESS (1 << 0)
+ static uint16_t btn_task(tmosTaskID, uint16_t);
+@@ -44,8 +52,17 @@ void btn_onLongPress(int key, void (*handler)(void))
+ 	longPressHandler[key] = handler;
+ }
+ 
++void btn_onCombo(void (*handler)(void))
++{
++	comboHandler = handler;
++}
++
+ void btn_tick(void)
+ {
++	if (comboPending) {
++		comboPending = false;
++		if (comboHandler) comboHandler();
++	}
+ 	for (int i = 0; i < KEY_INDEX; i++) {
+ 		if (onePressPending[i]) {
+ 			onePressPending[i] = false;
+@@ -99,22 +116,24 @@ static int debounce(int key, int is_press)
+ }
+ 
+ __HIGH_CODE
+-static void check(int k)
++static void check(int k, int down)
+ {
+ 	static int hold[KEY_INDEX], is_longpress[KEY_INDEX];
+ 	if (k >= KEY_INDEX) return; // TODO: assert instead
+ 
+-	if (debounce(k, isPressed(k))) {
++	if (down) {
+ 		hold[k]++;
+ 		if (hold[k] >= LONGPRESS_THRES && is_longpress[k] == 0) {
+ 			is_longpress[k] = 1;
+-			longPressPending[k] = true;
+-			if (button_task_id != INVALID_TASK_ID) {
+-				tmos_set_event(button_task_id, BTN_PRESS);
++			if (!blocked[k]) {
++				longPressPending[k] = true;
++				if (button_task_id != INVALID_TASK_ID) {
++					tmos_set_event(button_task_id, BTN_PRESS);
++				}
+ 			}
+ 		}
+ 	} else {
+-		if (hold[k] > 0 && hold[k] < LONGPRESS_THRES) {
++		if (hold[k] > 0 && hold[k] < LONGPRESS_THRES && !blocked[k]) {
+ 			onePressPending[k] = true;
+ 			if (button_task_id != INVALID_TASK_ID) {
+ 				tmos_set_event(button_task_id, BTN_PRESS);
+@@ -122,14 +141,37 @@ static void check(int k)
+ 		}
+ 		is_longpress[k] = 0;
+ 		hold[k] = 0;
++		blocked[k] = false;
+ 	}
+ }
+ 
+ __HIGH_CODE
+ static void check_keys()
+ {
++	static int combo_hold;
++	int down[KEY_INDEX];
++
++	for (int k=0; k<KEY_INDEX; k++) {
++		down[k] = debounce(k, isPressed(k));
++	}
++
++	if (down[KEY1] && down[KEY2]) {
++		blocked[KEY1] = true;
++		blocked[KEY2] = true;
++		/* Not before btn_init_task(): the scan runs from early boot, and a
++		 * combo held on the charging screen would stay pending and switch
++		 * the badge off at the next ordinary key press. */
++		if (++combo_hold == COMBO_THRES
++		    && button_task_id != INVALID_TASK_ID) {
++			comboPending = true;
++			tmos_set_event(button_task_id, BTN_PRESS);
++		}
++	} else {
++		combo_hold = 0;
++	}
++
+ 	for (int k=0; k<KEY_INDEX; k++) {
+-		check(k);
++		check(k, down[k]);
+ 	}
+ }
+ 
+diff --git a/src/button.h b/src/button.h
+index f267e07..4f76769 100644
+--- a/src/button.h
++++ b/src/button.h
+@@ -20,6 +20,7 @@ enum keys {
+ 
+ void btn_onOnePress(int key, void (*handler)(void));
+ void btn_onLongPress(int key, void (*handler)(void));
++void btn_onCombo(void (*handler)(void));
+ void btn_init();
+ void btn_init_task(void);
+ void btn_tick(void);
 diff --git a/src/config.c b/src/config.c
 index 82b0650..fa9c476 100644
 --- a/src/config.c
@@ -1514,7 +1640,7 @@ index ca7d0c6..0e10031 100644
  #endif /* __LEGACYCTRL_H__ */
 \ No newline at end of file
 diff --git a/src/main.c b/src/main.c
-index 7b4b3c6..6a6e8d1 100644
+index 7b4b3c6..5cbac7f 100644
 --- a/src/main.c
 +++ b/src/main.c
 @@ -26,6 +26,7 @@
@@ -1990,7 +2116,7 @@ index 7b4b3c6..6a6e8d1 100644
      btn_onOnePress(KEY1, menu_up);
      btn_onOnePress(KEY2, menu_down);
  #if HW_KEY_COUNT == 4
-@@ -766,29 +887,84 @@ void return_to_menu()
+@@ -766,29 +887,95 @@ void return_to_menu()
      disp_menu();
  }
  
@@ -2080,10 +2206,21 @@ index 7b4b3c6..6a6e8d1 100644
 +	poweroff();
 +}
 +
++/* KEY1 + KEY2 held for 1 s, from any screen: the same as menu -> OFF.
++ * poweroff() waits for KEY1 to be released before arming the wake-up. */
++static void combo_off()
++{
++	streaming_enabled = 0;
++	stop_all_animation();
++	fb_clear();
++	mode = POWER_OFF;
++	poweroff();
++}
++
  void clean_bmlist()
  {
  	bm_t *curr_bm = bmlist_current();
-@@ -796,29 +972,124 @@ void clean_bmlist()
+@@ -796,29 +983,124 @@ void clean_bmlist()
  		bmlist_drop(curr_bm->next);
  }
  
@@ -2210,7 +2347,7 @@ index 7b4b3c6..6a6e8d1 100644
  {
      if (badge_cfg.reset_rx) {
          SYS_ResetExecute();
-@@ -827,9 +1098,12 @@ void handle_after_rx()
+@@ -827,9 +1109,12 @@ void handle_after_rx()
          tmos_stop_task(common_taskid, STOPWATCH_TICK);
          sw_state = SW_STOPPED;
          clock_active = 0;
@@ -2226,7 +2363,7 @@ index 7b4b3c6..6a6e8d1 100644
      }
  }
  
-@@ -840,12 +1114,15 @@ int main()
+@@ -840,12 +1125,15 @@ int main()
  	debug_init();
  	PRINT("\nDebug console is on UART%d\n", DEBUG);
  
@@ -2245,7 +2382,7 @@ index 7b4b3c6..6a6e8d1 100644
  	TMR0_ITCfg(ENABLE, TMR0_3_IT_CYC_END);
  	PFIC_EnableIRQ(TMR0_IRQn);
  
-@@ -863,19 +1140,36 @@ int main()
+@@ -863,22 +1151,40 @@ int main()
  #endif
  
  	power_init();
@@ -2284,7 +2421,11 @@ index 7b4b3c6..6a6e8d1 100644
  
  	spawn_tasks();
  	btn_init_task();
-@@ -887,10 +1181,12 @@ int main()
++	btn_onCombo(combo_off);
+ #if HW_KEY_COUNT == 4
+ 	auxbtn_init_task();
+ #endif
+@@ -887,10 +1193,12 @@ int main()
  	pong_init();
  	stop_all_animation();
  
@@ -2299,7 +2440,7 @@ index 7b4b3c6..6a6e8d1 100644
  	}
  }
  
-@@ -899,20 +1195,36 @@ __HIGH_CODE
+@@ -899,20 +1207,36 @@ __HIGH_CODE
  void TMR0_IRQHandler(void)
  {
  	static int i;

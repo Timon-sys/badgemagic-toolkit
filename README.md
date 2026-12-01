@@ -75,6 +75,9 @@ ship with the [Badge Magic](https://github.com/fossasia/badgemagic-app) app.
 - Calmer buttons: the button nearest USB steps one slot per press instead of
   starting an automatic cycle, a long press on the other button changes
   brightness, and a long press on the button nearest USB opens the menu.
+  Since 1.7.1, holding both buttons for a second switches the badge off from
+  any screen, like OFF in the menu. While both are held, neither button does
+  its own action, so the slot, the brightness and the menu stay as they were.
 - Remote control without buttons: `badgetool.py slot 3` jumps to slot 3 from
   wherever the badge is (clock, menu, BT-PAIRING), and `status` tells you
   everything, voltage and clock included, over USB and Bluetooth alike.
@@ -613,7 +616,7 @@ from its Bluetooth settings and pair again.
 | File | `flash` name | LED wiring | Tested on a badge |
 |---|---|---|---|
 | `badgemagic-ch582-2key.bin` | `normal` | normal | same code as `pb6` but the LED pin; ran on a PB6 board (all but line T), upstream-wired board untested |
-| `badgemagic-ch582-2key-pb6.bin` | `pb6` | PB6 | yes: every command over USB HID, serial and Bluetooth, the link settings included (an automated test script runs them before each release, 136 checks for 1.7.0); streaming at 40 to 60 fps with a 7.5 ms interval and 15 to 30 fps at the default; every radio power step, measured at the PC; the link settings in the web panel over Bluetooth; 60 rounds of text, image and config uploads over HID and 10 reboots each followed by an upload, without a restart. As `pb6-fastble` up to 1.6.1: the phone app on two badges; pairing with the PIN from Windows, Android and the app; the web panel over all three connections; 13 to 23 fps with nearly every LED lit |
+| `badgemagic-ch582-2key-pb6.bin` | `pb6` | PB6 | yes. 1.7.1: switching off with both buttons, tried from the slots and the menu; single short and long presses still work as before. 1.7.0 and earlier: every command over USB HID, serial and Bluetooth, the link settings included (an automated test script runs them before each release, 136 checks for 1.7.0); streaming at 40 to 60 fps with a 7.5 ms interval and 15 to 30 fps at the default; every radio power step, measured at the PC; the link settings in the web panel over Bluetooth; 60 rounds of text, image and config uploads over HID and 10 reboots each followed by an upload, without a restart. As `pb6-fastble` up to 1.6.1: the phone app on two badges; pairing with the PIN from Windows, Android and the app; the web panel over all three connections; 13 to 23 fps with nearly every LED lit |
 
 The `normal` builds ran for weeks on my badges (an earlier version), and
 everything worked except the LEDs on line T, because both my badges are wired
